@@ -1,0 +1,54 @@
+name: Linda audio companion release
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or commit holding extras/lindaRemoteAudio"
+        default: "linux-audio-publisher"
+      dry_run:
+        description: "Build and test only, no release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: ".python-version"
+      - name: Install system codec
+        run: sudo apt-get update && sudo apt-get install -y libopus0
+      - name: Test companion
+        run: python -m unittest discover -s tests -p test_linux_audio.py -v
+      - name: Build add-on
+        id: build
+        run: |
+          version=$(sed -n 's/^version = //p' extras/lindaRemoteAudio/manifest.ini.tpl)
+          file="lindaRemoteAudio-$version.nvda-addon"
+          python tools/build_linda_addon.py "$file"
+          sha256sum "$file" > "$file.sha256"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lindaRemoteAudio
+          path: lindaRemoteAudio-*
+      - name: Publish release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.build.outputs.version }}
+          FILE: ${{ steps.build.outputs.file }}
+        run: |
+          gh release create "lindaRemoteAudio-v$VERSION" "$FILE" "$FILE.sha256" \
+            --target "$(git rev-parse HEAD)" --latest=false \
+            --title "Linda Remote Audio $VERSION" \
+            --notes-file extras/lindaRemoteAudio/README.md
